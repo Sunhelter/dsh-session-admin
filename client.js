@@ -1947,85 +1947,23 @@ function installLogoToggle(ctx, resolveLabels) {
   }, "session-admin: logo toggle");
 }
 
-// src/client/nav-icon.js
-var NAV_ICON_MARKER = "data-session-admin-nav-icon";
-var NAV_ROW_SELECTOR = '[role="dialog"] nav button';
-function markSvg() {
-  const leaf = 'rx="1"';
-  return [
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="#000">',
-    '<rect x="2" y="3" width="1.5" height="10" rx="0.75"/>',
-    '<rect x="3" y="5.25" width="6" height="1.5" rx="0.75"/>',
-    '<rect x="3" y="9.25" width="8.5" height="1.5" rx="0.75"/>',
-    '<rect x="8.5" y="3.5" width="5.5" height="4.5" ' + leaf + "/>",
-    '<rect x="11" y="7.5" width="3" height="3.5" ' + leaf + "/>",
-    "</svg>"
-  ].join("");
-}
-function maskUrl() {
-  return "data:image/svg+xml," + encodeURIComponent(markSvg());
-}
-function isOwnNavRow(rowText, wantedLabel) {
-  const wanted = String(wantedLabel ?? "").trim();
-  if (wanted.length === 0) return false;
-  return String(rowText ?? "").trim() === wanted;
-}
-function navIconCss(url) {
-  return [
-    `[${NAV_ICON_MARKER}] > svg { display: none; }`,
-    `[${NAV_ICON_MARKER}]::before {`,
-    `  content: '';`,
-    `  flex: none;`,
-    `  width: 16px;`,
-    `  height: 16px;`,
-    `  background-color: currentColor;`,
-    `  -webkit-mask-image: url("${url}");`,
-    `  mask-image: url("${url}");`,
-    `  -webkit-mask-repeat: no-repeat;`,
-    `  mask-repeat: no-repeat;`,
-    `  -webkit-mask-position: center;`,
-    `  mask-position: center;`,
-    `  -webkit-mask-size: 16px 16px;`,
-    `  mask-size: 16px 16px;`,
-    `}`
-  ].join("\n");
-}
-function installSettingsNavIcon(ctx, resolveLabel) {
-  if (typeof document === "undefined") return;
-  ctx.effect(
-    () => {
-      const tag = document.createElement("style");
-      tag.dataset.plugin = "session-admin";
-      tag.dataset.pluginCss = "session-admin/settings-nav-icon";
-      tag.textContent = navIconCss(maskUrl());
-      document.head.appendChild(tag);
-      let disposed = false;
-      let scheduled = false;
-      const sync2 = () => {
-        scheduled = false;
-        if (disposed) return;
-        const wanted = resolveLabel();
-        for (const row of document.querySelectorAll(NAV_ROW_SELECTOR)) {
-          if (isOwnNavRow(row.textContent, wanted)) row.setAttribute(NAV_ICON_MARKER, "");
-          else row.removeAttribute(NAV_ICON_MARKER);
-        }
-      };
-      const schedule = () => {
-        if (scheduled || disposed) return;
-        scheduled = true;
-        queueMicrotask(sync2);
-      };
-      sync2();
-      const observer = new MutationObserver(schedule);
-      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-      return () => {
-        disposed = true;
-        observer.disconnect();
-        for (const row of document.querySelectorAll(`[${NAV_ICON_MARKER}]`)) row.removeAttribute(NAV_ICON_MARKER);
-        tag.remove();
-      };
+// src/client/components/settings-nav-icon.js
+function SessionAdminNavIcon({ size }) {
+  return h(
+    "svg",
+    {
+      viewBox: "0 0 16 16",
+      width: size,
+      height: size,
+      fill: "currentColor",
+      xmlns: "http://www.w3.org/2000/svg",
+      "aria-hidden": "true"
     },
-    "session-admin: settings nav icon"
+    h("rect", { x: 2, y: 3, width: 1.5, height: 10, rx: 0.75 }),
+    h("rect", { x: 3, y: 5.25, width: 6, height: 1.5, rx: 0.75 }),
+    h("rect", { x: 3, y: 9.25, width: 8.5, height: 1.5, rx: 0.75 }),
+    h("rect", { x: 8.5, y: 3.5, width: 5.5, height: 4.5, rx: 1 }),
+    h("rect", { x: 11, y: 7.5, width: 3, height: 3.5, rx: 1 })
   );
 }
 
@@ -2160,7 +2098,6 @@ function apply(ctx) {
     };
   }, "session-admin: styles");
   const t = ctx.locale.bind(NS);
-  installSettingsNavIcon(ctx, () => t("nav"));
   installLogoToggle(ctx, () => ({
     toSessionList: t("toSessionList"),
     toNativeSidebar: t("toNativeSidebar")
@@ -2254,6 +2191,18 @@ function apply(ctx) {
         unpinSession,
         renameSession
       })
+    )
+  );
+  ctx.slots.inject(
+    "settings.section.icon",
+    () => ctx.slots.register(
+      {
+        name: "settings.section.icon",
+        id: "session-admin",
+        order: 30,
+        locale: NS
+      },
+      SessionAdminNavIcon
     )
   );
   ctx.slots.inject(

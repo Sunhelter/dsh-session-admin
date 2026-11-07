@@ -9,7 +9,7 @@ import { SessionDeleteMenuItem } from './components/menu-item.js';
 import { SessionAdminOverlay } from './components/overlay.js';
 import { SidebarWorkspaces } from './components/sidebar-workspaces.js';
 import { installLogoToggle } from './logo-toggle.js';
-import { installSettingsNavIcon } from './nav-icon.js';
+import { SessionAdminNavIcon } from './components/settings-nav-icon.js';
 import { bindAutomation } from './stores/automation.js';
 import { getShellOverride, subscribeShell } from './stores/shell.js';
 import { CSS } from './styles.js';
@@ -34,7 +34,6 @@ export function apply(ctx) {
 		};
 	}, 'session-admin: styles');
 	const t = ctx.locale.bind(NS);
-	installSettingsNavIcon(ctx, () => t('nav'));
 	installLogoToggle(ctx, () => ({
 		toSessionList: t('toSessionList'),
 		toNativeSidebar: t('toNativeSidebar'),
@@ -157,6 +156,21 @@ export function apply(ctx) {
 					unpinSession,
 					renameSession,
 				}),
+		),
+	);
+
+	// Keyed by the section id above: the shell looks the glyph up per nav row,
+	// so any other id would never render. No fallback needed when this seat is
+	// absent (older shells keep their default gear).
+	ctx.slots.inject('settings.section.icon', () =>
+		ctx.slots.register(
+			{
+				name: 'settings.section.icon',
+				id: 'session-admin',
+				order: 30,
+				locale: NS,
+			},
+			SessionAdminNavIcon,
 		),
 	);
 
