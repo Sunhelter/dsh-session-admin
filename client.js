@@ -410,31 +410,51 @@ function useAutomationActivity() {
 // src/client/tree-model.js
 var BUCKETS = ["today", "yesterday", "week", "month", "older"];
 var DAY = 24 * 60 * 60 * 1e3;
-function withActivity(row, activityAt) {
+function withActivity(row, activityAt, childRunning) {
   const delivered = activityAt instanceof Map ? activityAt.get(row.id) : void 0;
-  if (typeof delivered !== "number" || !(delivered > (row.updatedAt ?? 0))) return row;
-  return { ...row, updatedAt: delivered };
+  const nextUpdatedAt = typeof delivered === "number" && delivered > (row.updatedAt ?? 0) ? delivered : void 0;
+  const nextRunning = childRunning === true && row.running !== true ? true : void 0;
+  if (nextUpdatedAt === void 0 && nextRunning === void 0) return row;
+  return {
+    ...row,
+    ...nextUpdatedAt === void 0 ? {} : { updatedAt: nextUpdatedAt },
+    ...nextRunning === void 0 ? {} : { running: true }
+  };
+}
+function rootSessionOf(catalog, row) {
+  let cursor = row;
+  const seen = /* @__PURE__ */ new Set();
+  while (cursor?.origin === "subagent" && typeof cursor.parentId === "string" && !seen.has(cursor.id)) {
+    seen.add(cursor.id);
+    cursor = catalog.byId[cursor.parentId];
+  }
+  return cursor ?? row;
 }
 function selectRows(options) {
   const { catalog, archivedIds, goneIds, showArchived, activityAt } = options;
   const archived = new Set(archivedIds);
   const gone = new Set(goneIds);
   let currentId;
-  for (const id of catalog.ids) {
-    const row = catalog.byId[id];
-    if (row !== void 0 && (row.retainedBy?.mainView ?? 0) > 0) {
-      currentId = id;
-      break;
+  const runningParents = /* @__PURE__ */ new Set();
+  for (const row of Object.values(catalog.byId)) {
+    if (row === void 0) continue;
+    if (currentId === void 0 && (row.retainedBy?.mainView ?? 0) > 0) {
+      currentId = rootSessionOf(catalog, row).id;
+    }
+    if (row.origin === "subagent" && row.running === true) {
+      const root = rootSessionOf(catalog, row);
+      if (root.origin !== "subagent") runningParents.add(root.id);
     }
   }
   const rows = [];
   for (const id of catalog.ids) {
     const row = catalog.byId[id];
     if (row === void 0) continue;
+    if (row.origin === "subagent") continue;
     if (row.blank === true && id !== currentId) continue;
     if (gone.has(id)) continue;
     if (archived.has(id) && showArchived !== true) continue;
-    rows.push(withActivity(row, activityAt));
+    rows.push(withActivity(row, activityAt, runningParents.has(id)));
   }
   rows.sort((left, right) => right.updatedAt - left.updatedAt);
   return { rows, archived, gone, currentId };

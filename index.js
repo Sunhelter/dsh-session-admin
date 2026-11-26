@@ -38,8 +38,8 @@ const MAX_BODY_BYTES = 64 * 1024;
 /** Largest number of Sessions one request may delete. */
 const MAX_DELETE_COUNT = 500;
 
-/** Session ids are the `session-<uuid>` strings the store mints. */
-const SESSION_ID = /^session-[0-9a-fA-F-]{8,64}$/;
+/** Ordinary (`session-<uuid>`) and subagent (`<uuid>`) session directory names. */
+const SESSION_ID = /^(?:session-)?[0-9a-fA-F-]{8,64}$/;
 
 /**
  * Home-relative roots this plugin reads.
@@ -153,28 +153,71 @@ export function apply(ctx) {
   }
 
   /**
-   * List stored Sessions with their listed title.
+   * Group subagent Session ids under their direct parent Session id.
+   * @param snapshots - persisted Session snapshots.
+   * @returns a map from parent Session id to direct subagent child ids.
+   */
+  function subagentChildrenOf(snapshots) {
+    const childrenByParent = new Map();
+    for (const snapshot of snapshots) {
+      const parent = snapshot.header.parentSession;
+      if (snapshot.header.origin !== 'subagent' || typeof parent !== 'string') continue;
+      let list = childrenByParent.get(parent);
+      if (list === undefined) {
+        list = [];
+        childrenByParent.set(parent, list);
+      }
+      list.push(snapshot.header.id);
+    }
+    return childrenByParent;
+  }
+
+  /**
+   * Collect one Session id and every transitive subagent descendant under it.
+   * @param rootId - root Session id.
+   * @param childrenByParent - parent-to-children map from `subagentChildrenOf`.
+   * @returns `rootId` followed by its subagent descendants.
+   */
+  function collectSessionTree(rootId, childrenByParent) {
+    const tree = [rootId];
+    for (let i = 0; i < tree.length; i += 1) {
+      const children = childrenByParent.get(tree[i]);
+      if (children === undefined) continue;
+      for (const childId of children) {
+        if (!tree.includes(childId)) tree.push(childId);
+      }
+    }
+    return tree;
+  }
+
+  /**
+   * List stored ordinary Sessions with their listed title. Subagent Sessions
+   * belong to their parent conversation and are omitted from top-level listings.
    * @returns model-facing rows, newest first.
    */
   async function listSessions() {
     const snapshots = await ctx.sessionPersistence.list();
-    const rows = snapshots.map((snapshot) => {
+    const childrenByParent = subagentChildrenOf(snapshots);
+    const rows = [];
+    for (const snapshot of snapshots) {
+      if (snapshot.header.origin === 'subagent') continue;
       const title = ctx.sessionProjectionCache.cachedSnapshot(snapshot.header, ['title'])?.values.title;
-      return {
+      const tree = collectSessionTree(snapshot.header.id, childrenByParent);
+      rows.push({
         id: snapshot.header.id,
         title: typeof title === 'string' ? title : '',
         cwd: snapshot.header.cwd ?? '',
         createdAt: snapshot.header.createdAt,
         bytes: snapshot.sizeBytes ?? 0,
-        running: isRunning(snapshot.header.id),
-      };
-    });
+        running: tree.some(isRunning),
+      });
+    }
     rows.sort((left, right) => right.createdAt - left.createdAt);
     return rows;
   }
 
   /**
-   * Delete the requested cold Sessions.
+   * Delete the requested cold Sessions and any subagent descendants they own.
    * @param ids - candidate session ids.
    * @returns the deleted ids and one reason per skipped id.
    */
@@ -182,6 +225,12 @@ export function apply(ctx) {
     const deleted = [];
     const skipped = [];
     const index = await scanSessionDirs();
+    let childrenByParent = new Map();
+    try {
+      childrenByParent = subagentChildrenOf(await ctx.sessionPersistence.list());
+    } catch {
+      // Fall back to deleting only the explicitly requested ids.
+    }
     const seen = new Set();
     for (const raw of ids) {
       const id = typeof raw === 'string' ? raw.trim() : '';
@@ -191,20 +240,25 @@ export function apply(ctx) {
       }
       if (seen.has(id)) continue;
       seen.add(id);
-      if (isRunning(id)) {
+      const tree = collectSessionTree(id, childrenByParent);
+      if (tree.some(isRunning)) {
         skipped.push({ id, reason: '会话正在运行，先停止再删' });
         continue;
       }
-      const directory = index.get(id);
-      if (directory === undefined) {
+      if (tree.every((memberId) => index.get(memberId) === undefined)) {
         // Already gone from disk. The row is a live catalog entry that only a
         // Host restart forgets, so report it deleted and let the browser drop it.
         deleted.push(id);
         continue;
       }
       try {
-        await rm(directory, { recursive: true, force: true });
-        await rm(join(checkpointRoot, `${id}.json`), { force: true });
+        for (const memberId of tree) {
+          const directory = index.get(memberId);
+          if (directory !== undefined) {
+            await rm(directory, { recursive: true, force: true });
+          }
+          await rm(join(checkpointRoot, `${memberId}.json`), { force: true });
+        }
         deleted.push(id);
       } catch (error) {
         skipped.push({ id, reason: error instanceof Error ? error.message : String(error) });

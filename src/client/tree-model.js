@@ -13,19 +13,43 @@ const BUCKETS = ['today', 'yesterday', 'week', 'month', 'older'];
 const DAY = 24 * 60 * 60 * 1000;
 
 /**
- * Fold a reminder delivery into a row's sort time. The shipped catalog stamps
- * `updatedAt` from user-sourced prompts only, so a Session woken by a scheduled
- * task keeps the time of its last human message and sinks under every newer
- * Session; the delivery time is that Session's real activity time. A copy keeps
- * the catalog object itself untouched for the shipped tree.
+ * Fold a reminder delivery and any running subagent descendant into a row. The
+ * shipped catalog stamps `updatedAt` from user-sourced prompts only, so a
+ * Session woken by a scheduled task keeps the time of its last human message
+ * and sinks under every newer Session; the delivery time is that Session's real
+ * activity time. A copy keeps the catalog object itself untouched for the
+ * shipped tree.
  * @param row - catalog summary.
  * @param activityAt - Session id to latest reminder delivery in milliseconds.
- * @returns the row, or a copy carrying the later time.
+ * @param childRunning - whether a subagent descendant is currently running.
+ * @returns the row, or a copy carrying the later time / running state.
  */
-function withActivity(row, activityAt) {
+function withActivity(row, activityAt, childRunning) {
 	const delivered = activityAt instanceof Map ? activityAt.get(row.id) : undefined;
-	if (typeof delivered !== 'number' || !(delivered > (row.updatedAt ?? 0))) return row;
-	return { ...row, updatedAt: delivered };
+	const nextUpdatedAt = typeof delivered === 'number' && delivered > (row.updatedAt ?? 0) ? delivered : undefined;
+	const nextRunning = childRunning === true && row.running !== true ? true : undefined;
+	if (nextUpdatedAt === undefined && nextRunning === undefined) return row;
+	return {
+		...row,
+		...(nextUpdatedAt === undefined ? {} : { updatedAt: nextUpdatedAt }),
+		...(nextRunning === undefined ? {} : { running: true }),
+	};
+}
+
+/**
+ * Resolve a subagent row to its owning top-level Session in `catalog.byId`.
+ * @param catalog - session catalog snapshot.
+ * @param row - starting catalog summary.
+ * @returns the root non-subagent summary, or `row` when no parent is present.
+ */
+function rootSessionOf(catalog, row) {
+	let cursor = row;
+	const seen = new Set();
+	while (cursor?.origin === 'subagent' && typeof cursor.parentId === 'string' && !seen.has(cursor.id)) {
+		seen.add(cursor.id);
+		cursor = catalog.byId[cursor.parentId];
+	}
+	return cursor ?? row;
 }
 
 /**
@@ -38,26 +62,34 @@ export function selectRows(options) {
 	const archived = new Set(archivedIds);
 	const gone = new Set(goneIds);
 	// The Session the main view retains is the current one; its card keeps a
-	// permanent highlight so it can be found again after switching away.
+	// permanent highlight so it can be found again after switching away. When a
+	// subagent is open in the main view, highlight its owning root Session.
 	let currentId;
-	for (const id of catalog.ids) {
-		const row = catalog.byId[id];
-		if (row !== undefined && (row.retainedBy?.mainView ?? 0) > 0) {
-			currentId = id;
-			break;
+	const runningParents = new Set();
+	for (const row of Object.values(catalog.byId)) {
+		if (row === undefined) continue;
+		if (currentId === undefined && (row.retainedBy?.mainView ?? 0) > 0) {
+			currentId = rootSessionOf(catalog, row).id;
+		}
+		if (row.origin === 'subagent' && row.running === true) {
+			const root = rootSessionOf(catalog, row);
+			if (root.origin !== 'subagent') runningParents.add(root.id);
 		}
 	}
 	const rows = [];
 	for (const id of catalog.ids) {
 		const row = catalog.byId[id];
 		if (row === undefined) continue;
+		// Subagent children belong to their parent conversation; the shipped
+		// sidebar hides every summary carrying `origin: 'subagent'`.
+		if (row.origin === 'subagent') continue;
 		// A blank Session is the focused New Session placeholder: the shipped
 		// sidebar draws that one row and keeps every other blank Session out of
 		// history until its first turn gives it a title.
 		if (row.blank === true && id !== currentId) continue;
 		if (gone.has(id)) continue;
 		if (archived.has(id) && showArchived !== true) continue;
-		rows.push(withActivity(row, activityAt));
+		rows.push(withActivity(row, activityAt, runningParents.has(id)));
 	}
 	rows.sort((left, right) => right.updatedAt - left.updatedAt);
 	return { rows, archived, gone, currentId };
