@@ -22,8 +22,9 @@ import { useAutomationActivity, useAutomationSessionIds } from '../stores/automa
 import { SessionTree } from './session-tree.js';
 
 /**
- * @param props - `sidebar.workspaces` seat props (`wide`, `expandSidebar`) plus
- *   the actions wired in `apply.js`: `openSession`, `pinSession`,
+ * @param props - `sidebar.workspaces` seat props (`wide`, `expandSidebar`, and,
+ *   on DSH 0.2.2+ shells, `useSectionScroller` from the slot's hook context)
+ *   plus the actions wired in `apply.js`: `openSession`, `pinSession`,
  *   `unpinSession`, `archiveSession`, `unarchiveSession`, `renameSession`,
  *   `createWorkspace`, `startSession`, `getDirectoryFlow`.
  * @returns the header and card list region, or null in rail mode.
@@ -59,6 +60,15 @@ export function SidebarWorkspaces(props) {
 	const searchRef = React.useRef(null);
 	const automation = useAutomationSessionIds();
 	const activityAt = useAutomationActivity();
+
+	// DSH 0.2.2 sidebar shells hand wheel scrolling over from their viewport to
+	// this list: bind the shell's scroller ref so the handoff moves the nav away
+	// first, then scrolls the list, and reverses on the way up. Without it the
+	// handoff stays inert and the viewport (which draws no scrollbar) is the
+	// only scrollable element. Older shells scroll the section natively and
+	// omit the hook.
+	const bindScrollerRef =
+		typeof props.useSectionScroller === 'function' ? props.useSectionScroller().bindScrollerRef : undefined;
 
 	React.useEffect(() => {
 		// The panel entries are a direct `nav` of the sidebar shell; our own node
@@ -492,6 +502,7 @@ export function SidebarWorkspaces(props) {
 					selectMode,
 					busy,
 					hideFirstLabel: true,
+					listRef: bindScrollerRef,
 					t,
 					onSelectionChange: toggleSelect,
 					onOpen: openSession,

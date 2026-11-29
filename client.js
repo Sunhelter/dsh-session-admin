@@ -805,7 +805,7 @@ function SessionTree(props) {
   };
   return h(
     "div",
-    { className: variant === "sidebar" ? "sa-tree sa-tree-sidebar" : "sa-tree" },
+    { className: variant === "sidebar" ? "sa-tree sa-tree-sidebar" : "sa-tree", ref: props.listRef },
     pinned.length === 0 ? null : h(CardSection, {
       ...shared,
       label: t("pinnedSection"),
@@ -1385,6 +1385,7 @@ function SidebarWorkspaces(props) {
   const searchRef = react_default.useRef(null);
   const automation = useAutomationSessionIds();
   const activityAt = useAutomationActivity();
+  const bindScrollerRef = typeof props.useSectionScroller === "function" ? props.useSectionScroller().bindScrollerRef : void 0;
   react_default.useEffect(() => {
     let current = treeRef.current;
     let shell = null;
@@ -1733,6 +1734,7 @@ function SidebarWorkspaces(props) {
     selectMode,
     busy,
     hideFirstLabel: true,
+    listRef: bindScrollerRef,
     t,
     onSelectionChange: toggleSelect,
     onOpen: openSession,
@@ -2038,7 +2040,12 @@ var CSS = `
 .sa-card.sa-archived .sa-title { color: var(--dsw-alias-label-tertiary); }
 .sa-card[aria-disabled="true"] { cursor: default; }
 .sa-tree-sidebar { padding: 0; gap: 2px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.sa-sidebar-tree { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; padding: 0 2px; box-sizing: border-box; }
+/* The shell (DSH 0.2.2+) renders this seat inside a scrolling viewport with no
+   definite height \u2014 a max-content grid row \u2014 and sizes occupants against the
+   scrollRegion size container (100cqh, one shell viewport). Older shells keep
+   a definite-height region, where height: 100% still does the work and 100cqh
+   degrades to a viewport unit without ever clipping it. */
+.sa-sidebar-tree { display: flex; flex-direction: column; flex: none; height: 100%; max-height: 100cqh; min-height: 0; overflow: hidden; padding: 0 2px; box-sizing: border-box; }
 .sa-sidebar-tree .sa-shell-empty { padding: 12px 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .sa-sidebar-tree .sa-ws-header { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 4px; height: 36px; margin: 2px 0 4px; padding: 0 4px 0 8px; color: var(--dsw-alias-label-tertiary); box-sizing: border-box; }
 .sa-sidebar-tree .sa-ws-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; font-weight: 500; }

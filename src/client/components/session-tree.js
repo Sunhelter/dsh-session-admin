@@ -327,8 +327,10 @@ function CardSection(props) {
 
 /**
  * @param props - `{ variant, pinned, groups, workspaceLabels, selection, busy,
- *   archived, unread, automation, hideFirstLabel, t, onOpen, onSelectionChange,
- *   onDelete, onPin, onUnpin, onArchive, onUnarchive, onRename }`.
+ *   archived, unread, automation, hideFirstLabel, listRef, t, onOpen,
+ *   onSelectionChange, onDelete, onPin, onUnpin, onArchive, onUnarchive,
+ *   onRename }`. `listRef` (sidebar only) receives the list element so the
+ *   caller can bind it to the sidebar shell's wheel handoff.
  * @returns the card list element.
  */
 export function SessionTree(props) {
@@ -378,7 +380,7 @@ export function SessionTree(props) {
 
 	return h(
 		'div',
-		{ className: variant === 'sidebar' ? 'sa-tree sa-tree-sidebar' : 'sa-tree' },
+		{ className: variant === 'sidebar' ? 'sa-tree sa-tree-sidebar' : 'sa-tree', ref: props.listRef },
 		pinned.length === 0
 			? null
 			: h(CardSection, {
