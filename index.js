@@ -13,8 +13,8 @@
  * nothing here rewrites that file.
  *
  * Two callers share one operation: the settings page posts to the plugin route
- * (same-origin, admitted by Connection's trust check) and the `session_admin`
- * agent tool calls the same functions in process.
+ * (same-origin, admitted by WebServer's required route policy) and the
+ * `session_admin` agent tool calls the same functions in process.
  */
 import { readdir, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -26,7 +26,7 @@ export const inject = [
   'tools',
   'webServer',
   'sessionPersistence',
-  'sessionProjectionCache',
+  'sessionProjections',
 ];
 
 /** Same-origin delete endpoint owned by this plugin. */
@@ -81,26 +81,6 @@ async function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
   const text = Buffer.concat(chunks).toString('utf8').trim();
   if (text === '') return {};
   return JSON.parse(text);
-}
-
-/**
- * Apply Connection's Host/Origin and browser-authentication checks to this
- * plugin's route. Rejections are written here and reported to the caller.
- * @param ctx - plugin context.
- * @param req - the incoming request.
- * @param res - the server response.
- * @returns whether the request was rejected.
- */
-function rejectUntrusted(ctx, req, res) {
-  const connection = ctx.get('connection');
-  if (connection === undefined) return false;
-  const rejection = connection.requestRejection(req);
-  if (rejection === undefined) return false;
-  sendJson(res, rejection, {
-    ok: false,
-    error: rejection === 401 ? '未通过浏览器鉴权' : '受信任来源校验失败',
-  });
-  return true;
 }
 
 /**
@@ -201,7 +181,11 @@ export function apply(ctx) {
     const rows = [];
     for (const snapshot of snapshots) {
       if (snapshot.header.origin === 'subagent') continue;
-      const title = ctx.sessionProjectionCache.cachedSnapshot(snapshot.header, ['title'])?.values.title;
+      const projections = ctx.sessionProjections;
+      const cached =
+        projections.getProjectionsFromCache(snapshot.header, ['title']) ??
+        projections.getProjectionsFromCache(snapshot.header, ['title'], { acceptLowerFormatVersion: true });
+      const title = cached?.values.title;
       const tree = collectSessionTree(snapshot.header.id, childrenByParent);
       rows.push({
         id: snapshot.header.id,
@@ -272,13 +256,17 @@ export function apply(ctx) {
       ctx.webServer.register({
         kind: 'exact',
         path: DELETE_PATH,
-        handler: async (req, res) => {
+        auth: 'required',
+        handler: async (req, res, peer) => {
           if (req.method !== 'POST') {
             res.writeHead(405, { allow: 'POST' });
             res.end();
             return;
           }
-          if (rejectUntrusted(ctx, req, res)) return;
+          if (peer?.principal.kind !== 'owner') {
+            sendJson(res, 403, { ok: false, error: '仅限本机所有者' });
+            return;
+          }
           let body;
           try {
             body = await readJsonBody(req);
